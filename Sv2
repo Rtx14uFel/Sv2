@@ -1,0 +1,222 @@
+print("Script executed - @voidztec on discord")
+
+local Players = game:GetService("Players")
+local UserInputService = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
+local RunService = game:GetService("RunService")
+local StarterGui = game:GetService("StarterGui")
+
+local player = Players.LocalPlayer or Players.PlayerAdded:Wait()
+local IS_PC = UserInputService.MouseEnabled and UserInputService.KeyboardEnabled
+
+if IS_PC then
+    player:Kick("WRONG SCRIPT VERSION\nYou are using the Mobile version on a PC device.\nUse PC version of the script - DM @voidztec on discord")
+    return
+end
+
+local DEVICE_TYPE = "Mobile"
+
+task.spawn(function()
+    pcall(function()
+        local userId = Players:GetUserIdFromNameAsync("VOIDMASTER910")
+        local content, isReady = Players:GetUserThumbnailAsync(userId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size420x420)
+        if isReady then
+            StarterGui:SetCore("SendNotification", {Title = "Executed", Text = DEVICE_TYPE .. " Device | @voidztec", Icon = content, Duration = 5})
+        end
+    end)
+end)
+
+local AUTO_GUNS = {"FAL", "MP5", "AK-47", "M4A1"}
+if type(AUTO_GUNS) ~= "table" or #AUTO_GUNS == 0 then
+    warn("AUTO_GUNS invalid")
+    AUTO_GUNS = {"FAL"}
+end
+local AUTO_GUN_COUNT = #AUTO_GUNS
+
+local REMINGTON_NAME = "Remington 870"
+
+local REM_HOLD_TIME = 0.10
+local AUTO_HOLD_TIME = 1.0 
+local TOTAL_CYCLE_TIME = REM_HOLD_TIME + AUTO_HOLD_TIME
+local AUTO_FIRE_COOLDOWN = 0.05
+local lastFireTime = tick()
+
+local CURRENT_GUI = {
+    ButtonPos = UDim2.new(0.85, 0, 0.65, 0),
+    ButtonSize = UDim2.fromOffset(120, 120),
+    ActiveText = "HOLDING",
+    InactiveText = "HOLD"
+}
+
+local SHOOT_INPUTS = {Enum.UserInputType.Touch}
+
+local existingGui = player.PlayerGui:FindFirstChild("GunSwitchGui")
+if existingGui then existingGui:Destroy() end
+
+local gui = Instance.new("ScreenGui")
+gui.Name = "GunSwitchGui"
+gui.ResetOnSpawn = false
+gui.Parent = player:WaitForChild("PlayerGui", 10)
+
+local btn = Instance.new("TextButton")
+btn.Name = "MacroControlButton"
+btn.Size = CURRENT_GUI.ButtonSize
+btn.Position = CURRENT_GUI.ButtonPos
+btn.AnchorPoint = Vector2.new(0.5, 0.5)
+btn.Text = CURRENT_GUI.InactiveText
+btn.TextScaled = true
+btn.Font = Enum.Font.GothamBold
+btn.BackgroundColor3 = Color3.new(0.12, 0.12, 0.12)
+btn.BackgroundTransparency = 0.65
+btn.TextColor3 = Color3.new(1, 1, 1)
+btn.BorderSizePixel = 0
+btn.Active = true
+btn.Selectable = true
+btn.Draggable = false
+btn.Parent = gui
+Instance.new("UICorner", btn).CornerRadius = UDim.new(1, 0)
+
+local isActive = false
+local isHolding = false
+local cycleThread = nil
+local currentAutoIndex = 1
+local currentToolName = nil
+local remingtonConnection = nil
+local currentToolConnection = nil
+
+local function getTool(name)
+    return player.Character and (player.Character:FindFirstChild(name) or player.Backpack:FindFirstChild(name))
+end
+
+local function equipTool(tool)
+    if not tool or not player.Character then return end
+    if player.Character:FindFirstChild(tool.Name) then return end
+    local hum = player.Character:FindFirstChildOfClass("Humanoid")
+    if hum then hum:EquipTool(tool) end
+    currentToolName = tool.Name
+end
+
+local function unequipAll()
+    local hum = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
+    if hum then hum:UnequipTools() end
+    currentToolName = nil
+end
+
+local function hasTool(name)
+    return getTool(name) ~= nil
+end
+
+local function isShooting()
+    for _, inputType in SHOOT_INPUTS do
+        if UserInputService:IsInputDown(inputType) then return true end
+    end
+    return false
+end
+
+local function fireToolRemote(remote)
+    if not remote then return end
+    local now = tick()
+    if now - lastFireTime >= AUTO_FIRE_COOLDOWN then
+        remote:FireServer()
+        lastFireTime = now
+    end
+end
+
+local function setupRemingtonAutoFire(tool)
+    if remingtonConnection then remingtonConnection:Disconnect() end
+    if not tool or tool.Name ~= REMINGTON_NAME then return end
+    local remote = tool:FindFirstChild("Activate") or tool:FindFirstChild("Shoot")
+    if remote and remote:IsA("RemoteEvent") then
+        remingtonConnection = RunService.Heartbeat:Connect(function() if isShooting() then fireToolRemote(remote) end end)
+    end
+end
+
+local function setupAutoFire(tool)
+    if currentToolConnection then currentToolConnection:Disconnect() end
+    if not tool then return end
+    local remote = tool:FindFirstChild("Activate") or tool:FindFirstChild("Shoot")
+    if remote and remote:IsA("RemoteEvent") then
+        currentToolConnection = RunService.Heartbeat:Connect(function() if isShooting() then fireToolRemote(remote) end end)
+    end
+end
+
+local function updateButtonVisuals(holding)
+    local tweenInfo = TweenInfo.new(holding and 0.1 or 0.15)
+    local tweenProps = {
+        BackgroundColor3 = holding and Color3.fromRGB(40, 200, 100) or Color3.new(0.12, 0.12, 0.12),
+        BackgroundTransparency = holding and 0.35 or 0.65
+    }
+    TweenService:Create(btn, tweenInfo, tweenProps):Play()
+    btn.Text = holding and CURRENT_GUI.ActiveText or CURRENT_GUI.InactiveText
+end
+
+local function startMacro()
+    if cycleThread then task.cancel(cycleThread) end
+    isActive = true
+    currentAutoIndex = 1
+    currentToolName = nil
+
+    local startTime = tick()
+    cycleThread = task.spawn(function()
+        while isActive and isHolding do
+            local cyclePos = (tick() - startTime) % TOTAL_CYCLE_TIME
+            local targetToolName = cyclePos < REM_HOLD_TIME and REMINGTON_NAME or AUTO_GUNS[currentAutoIndex]
+
+            if targetToolName and targetToolName ~= currentToolName and hasTool(targetToolName) then
+                local tool = getTool(targetToolName)
+                equipTool(tool)
+                if targetToolName == REMINGTON_NAME then setupRemingtonAutoFire(tool) else setupAutoFire(tool) end
+            end
+
+            if cyclePos >= REM_HOLD_TIME and cyclePos < TOTAL_CYCLE_TIME then
+                currentAutoIndex = (currentAutoIndex % AUTO_GUN_COUNT) + 1
+            elseif cyclePos >= TOTAL_CYCLE_TIME - 0.01 then
+                startTime = tick()
+                currentAutoIndex = 1
+            end
+            task.wait(0.02)
+        end
+    end)
+end
+
+local function stopMacro()
+    if cycleThread then task.cancel(cycleThread) end
+    isActive = false
+    currentAutoIndex = 1
+    currentToolName = nil
+
+    if remingtonConnection then remingtonConnection:Disconnect() end
+    if currentToolConnection then currentToolConnection:Disconnect() end
+    unequipAll()
+    lastFireTime = tick()
+end
+
+btn.InputBegan:Connect(function(input, gameProcessed)
+    if not gameProcessed and input.UserInputType == Enum.UserInputType.Touch then
+        isHolding = true
+        updateButtonVisuals(true)
+        startMacro()
+    end
+end)
+
+btn.InputEnded:Connect(function(input, gameProcessed)
+    if not gameProcessed and input.UserInputType == Enum.UserInputType.Touch then
+        isHolding = false
+        updateButtonVisuals(false)
+        stopMacro()
+    end
+end)
+
+local function onCharacterAdded(char)
+    task.wait(0.5)
+    updateButtonVisuals(false)
+    stopMacro()
+    isHolding = false
+end
+
+if player.Character then task.spawn(onCharacterAdded, player.Character) end
+player.CharacterAdded:Connect(onCharacterAdded)
+
+Players.PlayerRemoving:Connect(function(p)
+    if p == player then stopMacro() end
+end)
